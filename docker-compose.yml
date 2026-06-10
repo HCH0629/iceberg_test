@@ -64,6 +64,17 @@ services:
           - warehouse.trino
     ports:
       - 8080:8080
+  spark:
+    image: apache/spark:3.5.8-java17-python3
+    container_name: spark
+    user: root # 確保有權限寫入掛載的快取目錄
+    networks:
+      demo-iceberg:
+    volumes:
+      - .:/app
+      - ./ivy2-cache:/root/.ivy2 # 快取 Spark 套件，不用每次重新下載
+    # 啟動時自動將 cache 裡的 jar 挖出來並複製到 Spark 核心目錄，徹底略過下載與檢查步驟！
+    entrypoint: ["bash", "-c", "find /root/.ivy2/cache/ -name '*.jar' | xargs -I {} cp -n {} /opt/spark/jars/ 2>/dev/null || true && tail -f /dev/null"]
 networks:
   demo-iceberg:
     ipam:
