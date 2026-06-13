@@ -1,2 +1,3 @@
 .venv/
 ivy2-cache/
+minio_data/

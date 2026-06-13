@@ -1,4 +1,6 @@
 # docker exec -it spark /opt/spark/bin/spark-submit /app/insert_iceberg.py
+# 執行指令範例 (請注意加入了 Iceberg 相關套件以解決 Cannot find catalog plugin class 錯誤)：
+# docker exec -it spark /opt/spark/bin/spark-submit --packages org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.5.2,org.apache.iceberg:iceberg-aws-bundle:1.5.2 /app/insert_iceberg.py
 
 
 from pyspark.sql import SparkSession
@@ -65,11 +67,12 @@ sorted_df = df.sortWithinPartitions("StockID", "Date")
 # 建立 Namespace (資料庫) 避免報錯
 spark.sql("CREATE NAMESPACE IF NOT EXISTS example.finance")
 
-# # 【清理戰場】刪除之前大小寫混雜的舊資料表，避免 Trino 混亂
-# spark.sql("DROP TABLE IF EXISTS example.finance.TaiwanStockPrice")
+table_name = "example.finance.taiwanstockprice" # 最佳實踐：表名全小寫
 
-# 直接覆蓋建立新表，這樣每次執行就永遠只會有最新的 3 筆資料 (不會無限疊加)
-table_name = "example.finance.taiwan_stock_price" # 最佳實踐：表名全小寫
+# 【清理戰場】強制刪除舊資料表，避免 Iceberg 繼承到舊的 Partition (分區) 設定導致大小寫衝突
+spark.sql(f"DROP TABLE IF EXISTS {table_name}")
+
+# 建立新表
 sorted_df.writeTo(table_name).createOrReplace()
 
 print("🎉 寫入完成！你可以去 DBeaver 用 Trino 查資料了。")

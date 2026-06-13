@@ -15,6 +15,8 @@ services:
     ports:
       - 9001:9001
       - 9000:9000
+    volumes:
+      - ./minio_data:/data
     command: [ "server", "/data", "--console-address", ":9001" ]
   rest:
     image: tabulario/iceberg-rest
@@ -45,7 +47,7 @@ services:
     networks:
       demo-iceberg:
     volumes:
-      - ./amoro:/tmp/warehouse
+      - ./amoro_derby:/opt/amoro/derby
     command: ["/entrypoint.sh", "ams"]
     tty: true
     stdin_open: true
