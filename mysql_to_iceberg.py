@@ -1,18 +1,16 @@
-# 執行指令範例 (套件已經寫入程式碼內，以後指令只要這樣短短一行就好！)：
-# docker exec -it spark /opt/spark/bin/spark-submit /app/mysql_to_iceberg.py
-# 執行指令範例 (請注意加入了 mysql-connector-java 套件以解決 ClassNotFoundException)：
-# docker exec -it spark /opt/spark/bin/spark-submit --packages org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.5.2,org.apache.iceberg:iceberg-aws-bundle:1.5.2,mysql:mysql-connector-java:8.0.33 /app/mysql_to_iceberg.py
+# 執行指令 (--driver-memory 必須在指令列設定，寫在程式碼裡的 config 無效)：
+# 首次使用前請先執行 setup_jars.ps1，之後 jar 已掛載進容器，不需 --packages
+# docker exec -it spark /opt/spark/bin/spark-submit --master local[4] --driver-memory 14g /app/mysql_to_iceberg.py
 
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import col  # 👈 新增：引入 col 函數，用來選擇與操作欄位
+from pyspark.sql.functions import col
 
 # ==========================================
 # 階段 1：建立 Spark 廚房，同時掛載 Iceberg 與 MySQL 驅動裝備
 # ==========================================
 spark = SparkSession.builder \
     .appName("MySQL_to_Iceberg_50M") \
-    .config("spark.driver.memory", "4g") \
-    .config("spark.executor.memory", "4g") \
+    .config("spark.sql.shuffle.partitions", "200") \
     .config("spark.sql.catalog.example", "org.apache.iceberg.spark.SparkCatalog") \
     .config("spark.sql.catalog.example.type", "rest") \
     .config("spark.sql.catalog.example.uri", "http://iceberg-rest:8181") \
@@ -45,12 +43,12 @@ df = spark.read \
     .option("dbtable", "TaiwanStockPrice") \
     .option("user", "root") \
     .option("password", "123456") \
-    .option("fetchsize", "10000") \
+    .option("fetchsize", "2000") \
     .option("useCursorFetch", "true") \
     .option("partitionColumn", "Date") \
     .option("lowerBound", "2014-01-01") \
     .option("upperBound", "2027-01-01") \
-    .option("numPartitions", "250") \
+    .option("numPartitions", "52") \
     .load()
 
 # ==========================================
@@ -67,24 +65,23 @@ clean_df = df \
     .withColumn("Change", col("Change").cast("decimal(10,2)"))
 
 # ==========================================
-# 階段 3：分區排序並寫入 Iceberg
+# 階段 3：按 Date 重新分區後寫入 Iceberg
 # ==========================================
 print("⏳ 開始將巨量資料寫入 Iceberg (S3) ... 這可能需要一些時間 ...")
 
 table_name = "example.finance.taiwanstockprice"
 
-# 🌟 修正 1 & 2：使用洗乾淨的 clean_df，並且務必把 Date 放在排序的第一順位！
-# 這樣 Iceberg 寫完一天就會立刻關閉那一天的寫入器，完美避開 OOM！
-# 👇 關鍵修正：移除 repartition 避免 Shuffle 塞爆 /tmp 硬碟，直接做 partition 內排序即可
-sorted_df = clean_df.sortWithinPartitions("Date", "StockID")
+# repartition(col("Date")) 把同一天的資料集中到同一個 partition，
+# 讓每個 Iceberg writer task 一次只需要開一個日期的寫入器，避免 OOM。
+sorted_df = clean_df \
+    .repartition(col("Date")) \
+    .sortWithinPartitions("Date", "StockID")
 
-
-# 【清理戰場】強制刪除舊資料表，避免 Iceberg 繼承到舊的 Partition (分區) 設定導致大小寫衝突
 spark.sql(f"DROP TABLE IF EXISTS {table_name}")
 
-# 🌟 修正 3：寫入排好隊的 sorted_df，並加上 fanout 和 partition 設定
+# 不再需要 fanout，因為資料已按 Date 分好區
 sorted_df.writeTo(table_name) \
-    .tableProperty("write.spark.fanout.enabled", "true") \
+    .tableProperty("write.parquet.row-group-size-bytes", "33554432") \
     .partitionedBy("Date") \
     .createOrReplace()
 
